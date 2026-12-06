@@ -3,9 +3,11 @@ import WebKit
 
 struct RadarRootView: View {
     @StateObject private var browser = RadarBrowser()
-    @AppStorage("server_url") private var savedServer = RadarBrowser.defaultServer
+    // 空字符串表示还没配置过：首次启动先让用户填服务器地址
+    @AppStorage("server_url") private var savedServer = ""
 
     @State private var showSettings = false
+    @State private var showSetup = false
     @State private var booted = false
 
     private var displayHost: String {
@@ -30,10 +32,23 @@ struct RadarRootView: View {
                     onClearData: { browser.clearWebsiteData { browser.reload() } }
                 )
             }
+            .fullScreenCover(isPresented: $showSetup) {
+                RadarSetupView { value in
+                    savedServer = value
+                    browser.load(value)
+                } onSkip: {
+                    savedServer = RadarBrowser.defaultServer
+                    browser.load(savedServer)
+                }
+            }
             .onAppear {
                 guard !booted else { return }
                 booted = true
-                browser.load(savedServer)
+                if savedServer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    showSetup = true
+                } else {
+                    browser.load(savedServer)
+                }
             }
     }
 
@@ -232,5 +247,101 @@ extension Bundle {
         let short = infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
         let build = infoDictionary?["CFBundleVersion"] as? String ?? "—"
         return "\(short) (\(build))"
+    }
+}
+// MARK: - 首次启动：配置服务器
+struct RadarSetupView: View {
+    let onSave: (String) -> Void
+    let onSkip: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var error: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 40)
+
+            VStack(spacing: 18) {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 84, height: 84)
+                    .background(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(LinearGradient(colors: [Color(red: 0.23, green: 0.51, blue: 0.96),
+                                                          Color(red: 0.11, green: 0.31, blue: 0.85)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                    )
+
+                Text("资源雷达")
+                    .font(.system(size: 26, weight: .bold))
+                Text("自托管的福利/资讯聚合站，\n先告诉 App 你的服务器地址。")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("http://192.168.1.8:8788", text: $text)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .submitLabel(.go)
+                    .onSubmit(save)
+                    .padding(12)
+                    .background(Color(uiColor: .secondarySystemBackground))
+                    .cornerRadius(11)
+
+                if let error = error {
+                    Text(error).font(.caption).foregroundColor(.red)
+                } else {
+                    Text("局域网填 http://电脑IP:8788，公网填你的域名。Docker 部署默认端口 8788。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 26)
+
+            Button(action: save) {
+                Text("保存并进入")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(Color(red: 0.15, green: 0.39, blue: 0.92))
+                    .foregroundColor(.white)
+                    .cornerRadius(12)
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 16)
+
+            Button("先用官方演示站试试") {
+                onSkip()
+                dismiss()
+            }
+            .font(.subheadline)
+            .padding(.top, 14)
+
+            Spacer()
+
+            Text("部署命令：docker compose up -d")
+                .font(.caption2)
+                .foregroundColor(Color(white: 0.6))
+                .padding(.bottom, 24)
+        }
+        .background(Color.white)
+        .interactiveDismissDisabled()
+    }
+
+    private func save() {
+        guard RadarBrowser.normalizedURL(text) != nil else {
+            error = "地址不对，需要带 http(s):// 和域名或 IP，例如 http://192.168.1.8:8788"
+            return
+        }
+        error = nil
+        onSave(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        dismiss()
     }
 }
